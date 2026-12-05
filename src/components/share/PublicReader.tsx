@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../../lib/api';
 import { SharedNoteContent, SharedNoteMeta } from '../../lib/types';
 import { renderMarkdown, extractHeadings } from '../../lib/markdown';
 import { CosmoLogo } from '../brand/CosmoLogo';
+import { ImageLightbox } from '../ui/ImageLightbox';
 import { 
   Lock, ArrowRight, Eye, Calendar, Clock, Copy, Check, 
   Printer, Sun, Moon, ListFilter, AlertCircle, Share2, X
@@ -29,6 +30,7 @@ export const PublicReader: React.FC<PublicReaderProps> = ({ slug }) => {
     return true;
   });
   const [showToc, setShowToc] = useState(false);
+  const [lightboxImg, setLightboxImg] = useState<{ src: string; alt?: string } | null>(null);
 
   useEffect(() => {
     if (isDark) {
@@ -102,7 +104,11 @@ export const PublicReader: React.FC<PublicReaderProps> = ({ slug }) => {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const headings = content ? extractHeadings(content.content) : [];
+  const headings = useMemo(() => (content ? extractHeadings(content.content) : []), [content]);
+  const renderedHtml = useMemo(
+    () => ({ __html: renderMarkdown(content?.content || '') }),
+    [content?.content]
+  );
   const wordsCount = content?.content ? content.content.length : 0;
   const readMinutes = Math.max(1, Math.ceil(wordsCount / 400));
 
@@ -287,7 +293,14 @@ export const PublicReader: React.FC<PublicReaderProps> = ({ slug }) => {
           {/* Rendered Prose */}
           <div
             className="cosmo-prose text-[15px] sm:text-[16px] leading-[1.8]"
-            dangerouslySetInnerHTML={{ __html: renderMarkdown(content?.content || '') }}
+            onClick={(e) => {
+              const target = e.target as HTMLElement;
+              if (target.tagName === 'IMG') {
+                const img = target as HTMLImageElement;
+                if (img.src) setLightboxImg({ src: img.src, alt: img.alt });
+              }
+            }}
+            dangerouslySetInnerHTML={renderedHtml}
           />
         </article>
 
@@ -361,6 +374,14 @@ export const PublicReader: React.FC<PublicReaderProps> = ({ slug }) => {
       <footer className="mt-20 border-t border-slate-200 dark:border-white/5 py-8 text-center text-xs text-slate-400 dark:text-zinc-500">
         <p>Cosmo Note · 星脉私有化笔记系统</p>
       </footer>
+
+      {lightboxImg && (
+        <ImageLightbox
+          src={lightboxImg.src}
+          alt={lightboxImg.alt}
+          onClose={() => setLightboxImg(null)}
+        />
+      )}
     </div>
   );
 };

@@ -2,18 +2,26 @@
 <html lang="zh-CN" class="dark">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Cosmo Note · 星脉笔记</title>
     <meta name="description" content="极具设计感的个人私有化知识库与星际笔记空间" />
-    <!-- Fonts -->
+    <meta property="og:title" content="Cosmo Note · 星脉笔记" />
+    <meta property="og:description" content="极具设计感的个人私有化知识库与星际笔记空间" />
+    <meta property="og:image" content="/apple-touch-icon.png" />
+    <!-- Fonts (non-blocking so slow networks never stall first paint) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <!-- KaTeX CSS -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" crossorigin="anonymous">
-    <!-- Highlight.js CSS for Dark & Light -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github-dark-dimmed.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <!-- KaTeX CSS (non-blocking) -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.21/dist/katex.min.css" crossorigin="anonymous" media="print" onload="this.media='all'">
+    <!-- Highlight.js CSS for Dark & Light (non-blocking) -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github-dark-dimmed.min.css" media="print" onload="this.media='all'">
   </head>
   <body class="bg-slate-50 dark:bg-[#07080d] text-slate-900 dark:text-zinc-100 font-sans antialiased selection:bg-purple-500/30 selection:text-purple-200 transition-colors duration-200">
     <div id="root"></div>

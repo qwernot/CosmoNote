@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
-import { DatabaseAdapter } from '../db/adapter';
+import { AppEnv } from '../types';
 import { hashPassword, verifyPassword, generateRandomHex } from '../utils/crypto';
 
-export const shareRouter = new Hono();
+export const shareRouter = new Hono<AppEnv>();
 
 // --- Public Endpoints ---
 
 // Get share metadata (does not expose content if password-protected)
 shareRouter.get('/:slug/meta', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const slug = c.req.param('slug');
 
   const note = await db.get(
@@ -33,7 +33,7 @@ shareRouter.get('/:slug/meta', async (c) => {
 
 // View shared note content (requires note password if protected)
 shareRouter.post('/:slug/view', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const slug = c.req.param('slug');
   const { password } = await c.req.json().catch(() => ({ password: '' }));
 
@@ -75,11 +75,11 @@ shareRouter.post('/:slug/view', async (c) => {
 
 // --- Owner Share Management Endpoints ---
 
-export const noteShareManagerRouter = new Hono();
+export const noteShareManagerRouter = new Hono<AppEnv>();
 
 // Toggle share and set/change password for a note
 noteShareManagerRouter.post('/:id/share', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const id = c.req.param('id');
   const body = await c.req.json();
   const { is_shared, password, remove_password } = body;

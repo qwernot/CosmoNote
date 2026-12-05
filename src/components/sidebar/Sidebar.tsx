@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { CosmoLogo } from '../brand/CosmoLogo';
 import { NoteMeta } from '../../lib/types';
 import { NoteTreeItem } from './NoteTreeItem';
 import { 
   Plus, Search, Lock, Settings, Moon, Sun, 
-  ChevronLeft, Sparkles, FolderPlus, Pin, Layers, PanelLeftClose, PanelLeft, FileUp
+  Sparkles, FolderPlus, Pin, Layers, PanelLeftClose, PanelLeft, FileUp
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -23,7 +23,7 @@ interface SidebarProps {
   onToggleTheme: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({
+export const Sidebar: React.FC<SidebarProps> = React.memo(({
   notes,
   activeNoteId,
   onSelectNote,
@@ -41,13 +41,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [filter, setFilter] = useState<'all' | 'pinned'>('all');
   const [isCollapsed, setIsCollapsed] = useState(false);
 
-  const rootNotes = notes.filter((n) => !n.parent_id);
-  const pinnedNotes = notes.filter((n) => n.is_pinned === 1);
+  const { rootNotes, pinnedNotes, childrenMap } = useMemo(() => {
+    const roots: NoteMeta[] = [];
+    const pinned: NoteMeta[] = [];
+    const map = new Map<string, NoteMeta[]>();
+
+    for (const n of notes) {
+      if (n.is_pinned === 1) pinned.push(n);
+      if (!n.parent_id) {
+        roots.push(n);
+      } else {
+        const list = map.get(n.parent_id);
+        if (list) list.push(n);
+        else map.set(n.parent_id, [n]);
+      }
+    }
+    return { rootNotes: roots, pinnedNotes: pinned, childrenMap: map };
+  }, [notes]);
+
   const displayNotes = filter === 'pinned' ? pinnedNotes : rootNotes;
 
   if (isCollapsed) {
     return (
-      <div className="w-14 border-r border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0a0c14]/90 flex flex-col items-center py-4 justify-between shrink-0 select-none z-20 backdrop-blur-xl">
+      <div className="w-14 border-r border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0a0c14]/95 flex flex-col items-center py-4 justify-between shrink-0 select-none z-20">
         <div className="flex flex-col items-center gap-4">
           <button
             onClick={() => setIsCollapsed(false)}
@@ -107,7 +123,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }
 
   return (
-    <div className="w-72 border-r border-slate-200 dark:border-white/10 bg-white/85 dark:bg-[#0a0c14]/80 flex flex-col justify-between shrink-0 select-none z-20 backdrop-blur-xl transition-all duration-300">
+    <div className="w-72 border-r border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#0a0c14]/95 flex flex-col justify-between shrink-0 select-none z-20 transition-colors duration-200">
       {/* Top Header */}
       <div>
         <div className="px-4 py-3.5 flex items-center justify-between border-b border-slate-200 dark:border-white/5">
@@ -209,8 +225,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <NoteTreeItem
               key={note.id}
               note={note}
-              childrenNotes={notes.filter((n) => n.parent_id === note.id)}
-              allNotes={notes}
+              childrenNotes={childrenMap.get(note.id) || []}
+              childrenMap={childrenMap}
               activeNoteId={activeNoteId}
               onSelect={onSelectNote}
               onCreateChild={(parentId) => onCreateNote(parentId, false)}
@@ -244,4 +260,4 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
     </div>
   );
-};
+});

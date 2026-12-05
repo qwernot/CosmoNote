@@ -21,5 +21,14 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-markdown': ['highlight.js/lib/core', 'katex'],
+          'vendor-icons': ['lucide-react'],
+        },
+      },
+    },
   },
 });

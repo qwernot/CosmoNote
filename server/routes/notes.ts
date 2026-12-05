@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
-import { DatabaseAdapter } from '../db/adapter';
+import { AppEnv } from '../types';
 import { generateRandomHex } from '../utils/crypto';
 
-export const notesRouter = new Hono();
+export const notesRouter = new Hono<AppEnv>();
 
 // List all notes metadata for tree
 notesRouter.get('/', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const notes = await db.query(`
     SELECT 
       id, parent_id, title, icon, is_folder, is_pinned, is_archived, 
@@ -21,9 +21,26 @@ notesRouter.get('/', async (c) => {
   return c.json(notes);
 });
 
+// Single-query full backup export (replaces N+1 client loop)
+notesRouter.get('/export', async (c) => {
+  const db = c.get('db');
+  const notes = await db.query(`
+    SELECT 
+      id, parent_id, title, content, icon, is_folder, is_pinned, is_archived, 
+      sort_order, is_shared, share_slug, 
+      (share_password_hash IS NOT NULL) AS has_share_password,
+      share_views, created_at, updated_at
+    FROM notes 
+    WHERE is_archived = 0
+    ORDER BY is_pinned DESC, sort_order ASC, updated_at DESC
+  `);
+
+  return c.json(notes);
+});
+
 // Full-text search across titles and content
 notesRouter.get('/search', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const q = (c.req.query('q') || '').trim();
 
   if (!q) {
@@ -68,7 +85,7 @@ notesRouter.get('/search', async (c) => {
 
 // Get single note detail
 notesRouter.get('/:id', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const id = c.req.param('id');
 
   const note = await db.get(
@@ -84,23 +101,15 @@ notesRouter.get('/:id', async (c) => {
     return c.json({ error: 'NOT_FOUND', message: '笔记不存在或已被删除' }, 404);
   }
 
-  // Fetch tags
-  const tags = await db.query(
-    `SELECT t.id, t.name, t.color FROM tags t
-     JOIN note_tags nt ON t.id = nt.tag_id
-     WHERE nt.note_id = ?`,
-    [id]
-  );
-
   return c.json({
     ...note,
-    tags: tags || [],
+    tags: [],
   });
 });
 
 // Create note
 notesRouter.post('/', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const body = await c.req.json();
   const now = Date.now();
   const id = generateRandomHex(8);
@@ -128,24 +137,22 @@ notesRouter.post('/', async (c) => {
   return c.json(newNote, 201);
 });
 
-// Update note
+// Update note (single DB query, avoid echoing full content back over network)
 notesRouter.put('/:id', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const id = c.req.param('id');
   const body = await c.req.json();
   const now = Date.now();
 
-  const existing = await db.get('SELECT id FROM notes WHERE id = ?', [id]);
-  if (!existing) {
-    return c.json({ error: 'NOT_FOUND', message: '笔记不存在' }, 404);
-  }
-
   const updates: string[] = ['updated_at = ?'];
   const params: any[] = [now];
+  const responsePatch: Record<string, any> = { id, updated_at: now };
 
   if (body.title !== undefined) {
+    const cleanTitle = body.title.trim() || '无标题笔记';
     updates.push('title = ?');
-    params.push(body.title.trim() || '无标题笔记');
+    params.push(cleanTitle);
+    responsePatch.title = cleanTitle;
   }
   if (body.content !== undefined) {
     updates.push('content = ?');
@@ -154,46 +161,50 @@ notesRouter.put('/:id', async (c) => {
   if (body.icon !== undefined) {
     updates.push('icon = ?');
     params.push(body.icon);
+    responsePatch.icon = body.icon;
   }
   if (body.is_pinned !== undefined) {
+    const pinned = body.is_pinned ? 1 : 0;
     updates.push('is_pinned = ?');
-    params.push(body.is_pinned ? 1 : 0);
+    params.push(pinned);
+    responsePatch.is_pinned = pinned;
   }
   if (body.is_folder !== undefined) {
+    const folder = body.is_folder ? 1 : 0;
     updates.push('is_folder = ?');
-    params.push(body.is_folder ? 1 : 0);
+    params.push(folder);
+    responsePatch.is_folder = folder;
   }
   if (body.is_archived !== undefined) {
+    const archived = body.is_archived ? 1 : 0;
     updates.push('is_archived = ?');
-    params.push(body.is_archived ? 1 : 0);
+    params.push(archived);
+    responsePatch.is_archived = archived;
   }
   if (body.parent_id !== undefined) {
+    const parentId = body.parent_id || null;
     updates.push('parent_id = ?');
-    params.push(body.parent_id || null);
+    params.push(parentId);
+    responsePatch.parent_id = parentId;
   }
   if (body.sort_order !== undefined) {
     updates.push('sort_order = ?');
     params.push(body.sort_order);
+    responsePatch.sort_order = body.sort_order;
   }
 
   params.push(id);
-  await db.execute(`UPDATE notes SET ${updates.join(', ')} WHERE id = ?`, params);
+  const res = await db.execute(`UPDATE notes SET ${updates.join(', ')} WHERE id = ?`, params);
+  if (res.changes === 0) {
+    return c.json({ error: 'NOT_FOUND', message: '笔记不存在' }, 404);
+  }
 
-  const updatedNote = await db.get(
-    `SELECT id, parent_id, title, content, icon, is_folder, is_pinned, is_archived, 
-            sort_order, is_shared, share_slug, 
-            (share_password_hash IS NOT NULL) AS has_share_password,
-            share_views, created_at, updated_at
-     FROM notes WHERE id = ?`,
-    [id]
-  );
-
-  return c.json(updatedNote);
+  return c.json(responsePatch);
 });
 
 // Delete note and recursive children
 notesRouter.delete('/:id', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const id = c.req.param('id');
 
   // Find all children recursively
@@ -217,7 +228,7 @@ notesRouter.delete('/:id', async (c) => {
 
 // Batch import notes (supports full backup JSON and batch Markdown files)
 notesRouter.post('/import', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const body = await c.req.json();
   const now = Date.now();
 

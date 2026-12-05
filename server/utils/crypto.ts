@@ -37,7 +37,7 @@ export async function hashPassword(password: string, existingSalt?: string): Pro
   const derivedBits = await crypto.subtle.deriveBits(
     {
       name: 'PBKDF2',
-      salt: hexToBuffer(salt),
+      salt: hexToBuffer(salt) as BufferSource,
       iterations: 50000,
       hash: 'SHA-256',
     },

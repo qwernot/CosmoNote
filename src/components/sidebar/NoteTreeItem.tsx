@@ -5,7 +5,7 @@ import { ChevronRight, ChevronDown, Plus, MoreHorizontal, Pin, Share2, Trash2, S
 interface NoteTreeItemProps {
   note: NoteMeta;
   childrenNotes: NoteMeta[];
-  allNotes: NoteMeta[];
+  childrenMap: Map<string, NoteMeta[]>;
   activeNoteId: string | null;
   onSelect: (noteId: string) => void;
   onCreateChild: (parentId: string) => void;
@@ -15,10 +15,10 @@ interface NoteTreeItemProps {
   level?: number;
 }
 
-export const NoteTreeItem: React.FC<NoteTreeItemProps> = ({
+export const NoteTreeItem: React.FC<NoteTreeItemProps> = React.memo(({
   note,
   childrenNotes,
-  allNotes,
+  childrenMap,
   activeNoteId,
   onSelect,
   onCreateChild,
@@ -171,8 +171,8 @@ export const NoteTreeItem: React.FC<NoteTreeItemProps> = ({
             <NoteTreeItem
               key={child.id}
               note={child}
-              childrenNotes={allNotes.filter((n) => n.parent_id === child.id)}
-              allNotes={allNotes}
+              childrenNotes={childrenMap.get(child.id) || []}
+              childrenMap={childrenMap}
               activeNoteId={activeNoteId}
               onSelect={onSelect}
               onCreateChild={onCreateChild}
@@ -186,4 +186,4 @@ export const NoteTreeItem: React.FC<NoteTreeItemProps> = ({
       )}
     </div>
   );
-};
+});

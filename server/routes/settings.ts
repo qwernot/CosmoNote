@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
-import { DatabaseAdapter } from '../db/adapter';
+import { AppEnv } from '../types';
 
-export const settingsRouter = new Hono();
+export const settingsRouter = new Hono<AppEnv>();
 
 // Get settings
 settingsRouter.get('/', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const rows = await db.query('SELECT key, value FROM settings WHERE key NOT LIKE "%hash%" AND key NOT LIKE "%salt%"');
   const result: Record<string, string> = {};
   for (const r of rows) {
@@ -16,7 +16,7 @@ settingsRouter.get('/', async (c) => {
 
 // Update settings
 settingsRouter.put('/', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const body = await c.req.json();
   const now = Date.now();
 

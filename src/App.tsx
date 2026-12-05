@@ -1,17 +1,31 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { api, tokenStorage, setOnUnauthorized } from './lib/api';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
+import { api, tokenStorage, setOnUnauthorized, noteCache } from './lib/api';
 import { AuthStatus, NoteMeta } from './lib/types';
 import { CosmoBackground } from './components/brand/CosmoBackground';
 import { MasterLockScreen } from './components/auth/MasterLockScreen';
-import { SetupMasterModal } from './components/auth/SetupMasterModal';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { CosmoEditor } from './components/editor/CosmoEditor';
-import { SearchModal } from './components/sidebar/SearchModal';
-import { ShareModal } from './components/share/ShareModal';
-import { SettingsModal } from './components/settings/SettingsModal';
-import { ImportModal } from './components/sidebar/ImportModal';
-import { PublicReader } from './components/share/PublicReader';
-import { Sparkles, X } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
+
+// Lazy-load non-critical modals & public reader to shrink initial JS bundle
+const SetupMasterModal = lazy(() =>
+  import('./components/auth/SetupMasterModal').then((m) => ({ default: m.SetupMasterModal }))
+);
+const SearchModal = lazy(() =>
+  import('./components/sidebar/SearchModal').then((m) => ({ default: m.SearchModal }))
+);
+const ShareModal = lazy(() =>
+  import('./components/share/ShareModal').then((m) => ({ default: m.ShareModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/settings/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const ImportModal = lazy(() =>
+  import('./components/sidebar/ImportModal').then((m) => ({ default: m.ImportModal }))
+);
+const PublicReader = lazy(() =>
+  import('./components/share/PublicReader').then((m) => ({ default: m.PublicReader }))
+);
 
 export function App() {
   // Check if viewing a shared note (/share/:slug)
@@ -19,7 +33,17 @@ export function App() {
   const shareMatch = pathname.match(/^\/share\/([a-zA-Z0-9_-]+)/);
 
   if (shareMatch) {
-    return <PublicReader slug={shareMatch[1]} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#07080d] flex items-center justify-center">
+            <div className="w-8 h-8 border-2 border-purple-500 border-t-transparent rounded-full animate-spin" />
+          </div>
+        }
+      >
+        <PublicReader slug={shareMatch[1]} />
+      </Suspense>
+    );
   }
 
   // --- Main Application State ---
@@ -62,23 +86,36 @@ export function App() {
     }
   }, []);
 
-  // Check Auth & Init
+  // Check Auth & Init (parallelize status + notes when token is present to cut cold-start latency)
   const initApp = useCallback(async () => {
     setLoading(true);
     try {
-      const status = await api.auth.getStatus();
-      setAuthStatus(status);
+      const token = tokenStorage.get();
+      if (token) {
+        const [status, listResult] = await Promise.all([
+          api.auth.getStatus(),
+          api.notes.list().catch(() => null),
+        ]);
+        setAuthStatus(status);
 
-      if (status.initialized) {
-        const token = tokenStorage.get();
-        if (token) {
+        if (status.initialized) {
           checkAutoLock(status.autoLockMinutes);
           const stillHasToken = !!tokenStorage.get();
           if (stillHasToken) {
             setIsUnlocked(true);
-            await loadNotes();
+            if (listResult) {
+              setNotes(listResult);
+              if (listResult.length > 0) {
+                setActiveNoteId((prev) => prev || listResult[0].id);
+              }
+            } else {
+              await loadNotes();
+            }
           }
         }
+      } else {
+        const status = await api.auth.getStatus();
+        setAuthStatus(status);
       }
     } catch (err) {
       console.error('Failed to init auth status:', err);
@@ -107,18 +144,30 @@ export function App() {
     }
   };
 
-  // Keyboard Shortcuts (Cmd+K, Cmd+N, Cmd+I)
+  // Keyboard Shortcuts (Cmd+K, Cmd+N, Cmd+I) - never interfere with Ctrl+C/V/X/A/Z
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       tokenStorage.touch();
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+
+      // Always let native clipboard / editing shortcuts pass through untouched
+      if (key === 'c' || key === 'v' || key === 'x' || key === 'a' || key === 'z' || key === 'y') {
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const isEditingField =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+
+      if (key === 'k') {
         e.preventDefault();
         setIsSearchOpen((prev) => !prev);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
+      } else if (key === 'n' && !isEditingField) {
         e.preventDefault();
         handleCreateNote(null, false);
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
+      } else if (key === 'i' && !isEditingField) {
         e.preventDefault();
         setIsImportOpen(true);
       }
@@ -182,6 +231,7 @@ export function App() {
         content: isFolder ? '' : '# 新建灵感笔记\n\n在此开始构建你的思考星脉...',
       });
 
+      noteCache.set(newNote.id, newNote);
       setNotes((prev) => [newNote, ...prev]);
       setActiveNoteId(newNote.id);
       setIsMobileSidebarOpen(false);
@@ -193,6 +243,7 @@ export function App() {
   const handleDeleteNote = async (noteId: string) => {
     try {
       await api.notes.delete(noteId);
+      noteCache.delete(noteId);
       setNotes((prev) => prev.filter((n) => n.id !== noteId && n.parent_id !== noteId));
       if (activeNoteId === noteId) {
         const remaining = notes.filter((n) => n.id !== noteId);
@@ -229,11 +280,11 @@ export function App() {
     }
   };
 
-  const handleNoteUpdated = (updated: Partial<NoteMeta>) => {
+  const handleNoteUpdated = useCallback((updated: Partial<NoteMeta>) => {
     setNotes((prev) =>
       prev.map((n) => (n.id === updated.id ? { ...n, ...updated } : n))
     );
-  };
+  }, []);
 
   const handleLockWorkspace = () => {
     tokenStorage.remove();
@@ -262,11 +313,13 @@ export function App() {
     return (
       <div className="min-h-screen bg-[#07080d] relative overflow-hidden">
         <CosmoBackground />
-        <SetupMasterModal
-          onCompleted={async () => {
-            await initApp();
-          }}
-        />
+        <Suspense fallback={null}>
+          <SetupMasterModal
+            onCompleted={async () => {
+              await initApp();
+            }}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -354,10 +407,9 @@ export function App() {
           </div>
         )}
 
-        {/* Editor Main Canvas */}
+        {/* Editor Main Canvas (keep mounted across note switches for instant cache transition) */}
         {activeNoteId ? (
           <CosmoEditor
-            key={activeNoteId}
             noteId={activeNoteId}
             onNoteUpdated={handleNoteUpdated}
             onOpenShare={(note) => setSharingNote(note)}
@@ -382,53 +434,62 @@ export function App() {
         )}
       </div>
 
-      {/* Global Search Palette (Cmd+K) */}
-      <SearchModal
-        isOpen={isSearchOpen}
-        onClose={() => setIsSearchOpen(false)}
-        onSelectNote={(id) => {
-          setActiveNoteId(id);
-          setIsSearchOpen(false);
-        }}
-      />
+      {/* Lazy Modals */}
+      <Suspense fallback={null}>
+        {/* Global Search Palette (Cmd+K) */}
+        {isSearchOpen && (
+          <SearchModal
+            isOpen={isSearchOpen}
+            onClose={() => setIsSearchOpen(false)}
+            onSelectNote={(id) => {
+              setActiveNoteId(id);
+              setIsSearchOpen(false);
+            }}
+          />
+        )}
 
-      {/* Per-Note Password Share Modal */}
-      {sharingNote && (
-        <ShareModal
-          note={sharingNote}
-          isOpen={!!sharingNote}
-          onClose={() => setSharingNote(null)}
-          onUpdated={(updated) => {
-            handleNoteUpdated({ id: sharingNote.id, ...updated });
-            setSharingNote((prev) => (prev ? { ...prev, ...updated } : null));
-          }}
-        />
-      )}
+        {/* Per-Note Password Share Modal */}
+        {sharingNote && (
+          <ShareModal
+            note={sharingNote}
+            isOpen={!!sharingNote}
+            onClose={() => setSharingNote(null)}
+            onUpdated={(updated) => {
+              handleNoteUpdated({ id: sharingNote.id, ...updated });
+              setSharingNote((prev) => (prev ? { ...prev, ...updated } : null));
+            }}
+          />
+        )}
 
-      {/* System Settings & Backup Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        notes={notes}
-        autoLockMinutes={authStatus.autoLockMinutes}
-        onUpdateAutoLock={(min) => {
-          setAuthStatus((prev) => (prev ? { ...prev, autoLockMinutes: min } : null));
-        }}
-        onOpenImport={() => setIsImportOpen(true)}
-      />
+        {/* System Settings & Backup Modal */}
+        {isSettingsOpen && (
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            notes={notes}
+            autoLockMinutes={authStatus.autoLockMinutes}
+            onUpdateAutoLock={(min) => {
+              setAuthStatus((prev) => (prev ? { ...prev, autoLockMinutes: min } : null));
+            }}
+            onOpenImport={() => setIsImportOpen(true)}
+          />
+        )}
 
-      {/* Import & Restore Modal */}
-      <ImportModal
-        isOpen={isImportOpen}
-        onClose={() => {
-          setIsImportOpen(false);
-          setDroppedFiles([]);
-        }}
-        notes={notes}
-        currentNoteId={activeNoteId}
-        onSuccess={handleImportSuccess}
-        initialFiles={droppedFiles}
-      />
+        {/* Import & Restore Modal */}
+        {isImportOpen && (
+          <ImportModal
+            isOpen={isImportOpen}
+            onClose={() => {
+              setIsImportOpen(false);
+              setDroppedFiles([]);
+            }}
+            notes={notes}
+            currentNoteId={activeNoteId}
+            onSuccess={handleImportSuccess}
+            initialFiles={droppedFiles}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

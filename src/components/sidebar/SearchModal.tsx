@@ -70,8 +70,11 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, onSel
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-slate-900/50 dark:bg-black/70 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="w-full max-w-2xl relative" onKeyDown={handleKeyDown}>
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-24 px-4 bg-slate-900/50 dark:bg-black/70 backdrop-blur-md animate-in fade-in duration-200"
+      onClick={onClose}
+    >
+      <div className="w-full max-w-2xl relative" onKeyDown={handleKeyDown} onClick={(e) => e.stopPropagation()}>
         <div className="absolute -inset-1 rounded-2xl bg-gradient-to-r from-purple-500/20 via-cyan-500/20 to-pink-500/20 blur-xl opacity-60 pointer-events-none" />
 
         <div className="relative rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#0d101a] shadow-2xl overflow-hidden">

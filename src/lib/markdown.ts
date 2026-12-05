@@ -1,47 +1,143 @@
-import hljs from 'highlight.js';
+import hljs from 'highlight.js/lib/core';
+import bash from 'highlight.js/lib/languages/bash';
+import shell from 'highlight.js/lib/languages/shell';
+import javascript from 'highlight.js/lib/languages/javascript';
+import typescript from 'highlight.js/lib/languages/typescript';
+import python from 'highlight.js/lib/languages/python';
+import json from 'highlight.js/lib/languages/json';
+import yaml from 'highlight.js/lib/languages/yaml';
+import xml from 'highlight.js/lib/languages/xml';
+import css from 'highlight.js/lib/languages/css';
+import scss from 'highlight.js/lib/languages/scss';
+import sql from 'highlight.js/lib/languages/sql';
+import go from 'highlight.js/lib/languages/go';
+import rust from 'highlight.js/lib/languages/rust';
+import java from 'highlight.js/lib/languages/java';
+import c from 'highlight.js/lib/languages/c';
+import cpp from 'highlight.js/lib/languages/cpp';
+import csharp from 'highlight.js/lib/languages/csharp';
+import php from 'highlight.js/lib/languages/php';
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
+import nginx from 'highlight.js/lib/languages/nginx';
+import ini from 'highlight.js/lib/languages/ini';
+import markdownLang from 'highlight.js/lib/languages/markdown';
+import diff from 'highlight.js/lib/languages/diff';
+import http from 'highlight.js/lib/languages/http';
+import plaintext from 'highlight.js/lib/languages/plaintext';
 import katex from 'katex';
+
+hljs.registerLanguage('bash', bash);
+hljs.registerLanguage('sh', bash);
+hljs.registerLanguage('zsh', bash);
+hljs.registerLanguage('shell', shell);
+hljs.registerLanguage('javascript', javascript);
+hljs.registerLanguage('js', javascript);
+hljs.registerLanguage('jsx', javascript);
+hljs.registerLanguage('typescript', typescript);
+hljs.registerLanguage('ts', typescript);
+hljs.registerLanguage('tsx', typescript);
+hljs.registerLanguage('python', python);
+hljs.registerLanguage('py', python);
+hljs.registerLanguage('json', json);
+hljs.registerLanguage('yaml', yaml);
+hljs.registerLanguage('yml', yaml);
+hljs.registerLanguage('html', xml);
+hljs.registerLanguage('xml', xml);
+hljs.registerLanguage('css', css);
+hljs.registerLanguage('scss', scss);
+hljs.registerLanguage('sql', sql);
+hljs.registerLanguage('go', go);
+hljs.registerLanguage('golang', go);
+hljs.registerLanguage('rust', rust);
+hljs.registerLanguage('rs', rust);
+hljs.registerLanguage('java', java);
+hljs.registerLanguage('c', c);
+hljs.registerLanguage('cpp', cpp);
+hljs.registerLanguage('csharp', csharp);
+hljs.registerLanguage('cs', csharp);
+hljs.registerLanguage('php', php);
+hljs.registerLanguage('dockerfile', dockerfile);
+hljs.registerLanguage('docker', dockerfile);
+hljs.registerLanguage('nginx', nginx);
+hljs.registerLanguage('ini', ini);
+hljs.registerLanguage('toml', ini);
+hljs.registerLanguage('markdown', markdownLang);
+hljs.registerLanguage('md', markdownLang);
+hljs.registerLanguage('diff', diff);
+hljs.registerLanguage('http', http);
+hljs.registerLanguage('plaintext', plaintext);
+hljs.registerLanguage('text', plaintext);
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/&amp;/g, '&');
+  if (!trimmed) return '#';
+  // Allow relative paths, anchors, http(s), mailto, and safe raster data URLs
+  if (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('#') ||
+    /^https?:\/\//i.test(trimmed) ||
+    /^mailto:/i.test(trimmed) ||
+    /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i.test(trimmed)
+  ) {
+    return trimmed.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  return '#';
+}
+
+function headingToId(rawTitle: string): string {
+  return rawTitle
+    .replace(/<[^>]+>/g, '')
+    .replace(/[*_~`]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\w\u4e00-\u9fa5]+/g, '-');
+}
 
 export function renderMarkdown(content: string): string {
   if (!content) return '';
 
-  let html = content;
+  let html = content.replace(/\r\n/g, '\n');
 
-  // 1. Math formulas ($$ ... $$ block math)
-  html = html.replace(/(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g, (_, math) => {
-    try {
-      return `<div class="my-5 text-center overflow-x-auto py-2 px-4 rounded-xl bg-purple-500/5 border border-purple-500/10">${katex.renderToString(math.trim(), { displayMode: true, throwOnError: false })}</div>`;
-    } catch {
-      return `<pre class="text-rose-400 font-mono text-xs"><code>${math}</code></pre>`;
-    }
-  });
+  // Stash pre-rendered safe blocks (code blocks, math, inline code) to isolate them from markdown & HTML escaping
+  const placeholders: string[] = [];
+  const stashBlock = (rendered: string): string => {
+    const idx = placeholders.length;
+    placeholders.push(rendered);
+    return `%%COSMOBLOCK${idx}%%`;
+  };
+  const stashInline = (rendered: string): string => {
+    const idx = placeholders.length;
+    placeholders.push(rendered);
+    return `%%COSMOINLINE${idx}%%`;
+  };
 
-  // 2. Inline math ($ ... $)
-  html = html.replace(/(?<!\\)\$([^\$\n]+?)(?<!\\)\$/g, (_, math) => {
-    try {
-      return katex.renderToString(math.trim(), { displayMode: false, throwOnError: false });
-    } catch {
-      return `<code>${math}</code>`;
-    }
-  });
-
-  // 3. Fenced Code blocks (```lang ... ```)
+  // 1. Fenced Code blocks (```lang ... ```) - extract FIRST so # comments / > quotes inside code aren't parsed
   html = html.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-    const validLang = lang && hljs.getLanguage(lang) ? lang : 'plaintext';
+    const normalizedLang = (lang || '').toLowerCase();
+    const validLang = normalizedLang && hljs.getLanguage(normalizedLang) ? normalizedLang : 'plaintext';
     let highlighted = '';
     try {
       if (validLang !== 'plaintext') {
         highlighted = hljs.highlight(code.trimEnd(), { language: validLang }).value;
       } else {
-        highlighted = hljs.highlightAuto(code.trimEnd()).value;
+        highlighted = escapeHtml(code.trimEnd());
       }
     } catch {
-      highlighted = code
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
+      highlighted = escapeHtml(code.trimEnd());
     }
 
-    return `
+    return stashBlock(`
       <div class="code-block-wrapper relative group my-5 rounded-xl overflow-hidden border border-slate-800/80 dark:border-white/10 bg-[#0d1117] shadow-lg shadow-black/5 dark:shadow-none">
         <div class="flex items-center justify-between px-4 py-2.5 bg-black/40 border-b border-white/[0.08] text-xs text-zinc-400 select-none">
           <div class="flex items-center gap-2">
@@ -50,18 +146,55 @@ export function renderMarkdown(content: string): string {
               <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block"></span>
               <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block"></span>
             </div>
-            <span class="font-mono uppercase tracking-wider text-[11px] text-purple-400 font-semibold ml-1.5">${validLang}</span>
+            <span class="font-mono uppercase tracking-wider text-[11px] text-purple-400 font-semibold ml-1.5">${escapeHtml(validLang)}</span>
           </div>
           <button class="copy-code-btn px-2.5 py-1 rounded-md text-[11px] bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white transition-all cursor-pointer flex items-center gap-1" data-code="${encodeURIComponent(code.trimEnd())}">
             <span>复制</span>
           </button>
         </div>
-        <pre class="p-4 overflow-x-auto text-sm font-mono leading-relaxed !bg-transparent !border-0 !m-0 !rounded-none"><code class="hljs ${validLang} !bg-transparent !p-0 leading-relaxed">${highlighted}</code></pre>
+        <pre class="p-4 overflow-x-auto text-sm font-mono leading-relaxed !bg-transparent !border-0 !m-0 !rounded-none"><code class="hljs ${escapeHtml(validLang)} !bg-transparent !p-0 leading-relaxed">${highlighted}</code></pre>
       </div>
-    `;
+    `.trim());
   });
 
-  // 4. GitHub-style Callouts (> [!NOTE] ...)
+  // 2. Math formulas ($$ ... $$ block math & $ ... $ inline math) - fast skip if no '$'
+  if (html.includes('$')) {
+    html = html.replace(/(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g, (_, math) => {
+      try {
+        return stashBlock(`<div class="my-5 text-center overflow-x-auto py-2 px-4 rounded-xl bg-purple-500/5 border border-purple-500/10">${katex.renderToString(math.trim(), { displayMode: true, throwOnError: false })}</div>`);
+      } catch {
+        return stashBlock(`<pre class="text-rose-400 font-mono text-xs"><code>${escapeHtml(math)}</code></pre>`);
+      }
+    });
+
+    html = html.replace(/(?<!\\)\$([^\$\n]+?)(?<!\\)\$/g, (_, math) => {
+      try {
+        return stashInline(katex.renderToString(math.trim(), { displayMode: false, throwOnError: false }));
+      } catch {
+        return stashInline(`<code>${escapeHtml(math)}</code>`);
+      }
+    });
+  }
+
+  // 3. Inline code (`code`) - extract before HTML escaping & inline formatting
+  html = html.replace(/`([^`\n]+)`/g, (_, code) => {
+    return stashInline(`<code class="font-mono text-[0.875em] bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300 px-1.5 py-0.5 rounded-md border border-purple-200/60 dark:border-transparent">${escapeHtml(code)}</code>`);
+  });
+
+  // 4. Escape raw HTML tags to prevent XSS while preserving line-leading '>' for blockquotes/callouts
+  html = html
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .split('\n')
+    .map((line) => {
+      if (/^>\s?/.test(line)) {
+        return '>' + line.slice(1).replace(/>/g, '&gt;');
+      }
+      return line.replace(/>/g, '&gt;');
+    })
+    .join('\n');
+
+  // 5. GitHub-style Callouts (> [!NOTE] ...)
   html = html.replace(
     /^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([\s\S]*?)(?=(?:\n\n|\n(?!>)|$))/gm,
     (_, type, text) => {
@@ -92,33 +225,36 @@ export function renderMarkdown(content: string): string {
     }
   );
 
-  // 5. Standard Blockquotes (> text)
+  // 6. Standard Blockquotes (> text)
   html = html.replace(/^>\s*(.+)$/gm, '<blockquote class="border-l-4 border-purple-500/60 bg-purple-500/5 pl-4 py-1.5 my-3 text-slate-700 dark:text-zinc-300 italic rounded-r-lg">$1</blockquote>');
 
-  // 6. Headers (# Heading)
+  // 7. Headers (# Heading)
   html = html.replace(/^######\s+(.+)$/gm, '<h6 class="text-sm font-bold text-slate-700 dark:text-zinc-300 mt-4 mb-2">$1</h6>');
   html = html.replace(/^#####\s+(.+)$/gm, '<h5 class="text-base font-bold text-slate-800 dark:text-zinc-200 mt-5 mb-2">$1</h5>');
-  html = html.replace(/^####\s+(.+)$/gm, '<h4 class="text-lg font-bold text-slate-800 dark:text-zinc-100 mt-6 mb-2">$1</h4>');
+  html = html.replace(/^####\s+(.+)$/gm, (_, title) => {
+    const id = headingToId(title);
+    return `<h4 id="${id}" class="text-lg font-bold text-slate-800 dark:text-zinc-100 mt-6 mb-2">${title}</h4>`;
+  });
   html = html.replace(/^###\s+(.+)$/gm, (_, title) => {
-    const id = title.trim().toLowerCase().replace(/[^\w\u4e00-\u9fa5]+/g, '-');
+    const id = headingToId(title);
     return `<h3 id="${id}" class="text-xl font-bold text-slate-900 dark:text-zinc-50 mt-7 mb-3 tracking-tight flex items-center group">${title}</h3>`;
   });
   html = html.replace(/^##\s+(.+)$/gm, (_, title) => {
-    const id = title.trim().toLowerCase().replace(/[^\w\u4e00-\u9fa5]+/g, '-');
+    const id = headingToId(title);
     return `<h2 id="${id}" class="text-2xl font-bold text-slate-900 dark:text-white mt-8 mb-4 tracking-tight border-b border-slate-200 dark:border-white/10 pb-2">${title}</h2>`;
   });
   html = html.replace(/^#\s+(.+)$/gm, (_, title) => {
-    const id = title.trim().toLowerCase().replace(/[^\w\u4e00-\u9fa5]+/g, '-');
+    const id = headingToId(title);
     return `<h1 id="${id}" class="text-3xl font-extrabold text-slate-900 dark:text-white mt-9 mb-5 tracking-tight">${title}</h1>`;
   });
 
-  // 6.5. GFM Tables
+  // 7.5. GFM Tables
   html = parseMarkdownTables(html);
 
-  // 7. Horizontal Rules (--- or ***)
+  // 8. Horizontal Rules (--- or ***)
   html = html.replace(/^(?:---|\*\*\*|___)\s*$/gm, '<hr class="my-8 border-slate-200 dark:border-white/10" />');
 
-  // 8. Task lists (- [ ] or - [x])
+  // 9. Task lists (- [ ] or - [x])
   html = html.replace(
     /^-\s*\[([ xX])\]\s*(.+)$/gm,
     (_, checked, text) => {
@@ -130,49 +266,71 @@ export function renderMarkdown(content: string): string {
     }
   );
 
-  // 9. Unordered Lists (- or *)
+  // 10. Unordered Lists (- or *)
   html = html.replace(/^\s*[-*]\s+(.+)$/gm, '<li class="ml-4 list-disc text-slate-800 dark:text-zinc-200 my-1 leading-relaxed">$1</li>');
 
-  // 10. Ordered Lists (1. Item)
+  // 11. Ordered Lists (1. Item)
   html = html.replace(/^\s*\d+\.\s+(.+)$/gm, '<li class="ml-4 list-decimal text-slate-800 dark:text-zinc-200 my-1 leading-relaxed">$1</li>');
 
-  // 11. Inline formatting: bold, italic, strikethrough, highlights
+  // 12. Inline formatting: bold, italic, strikethrough, highlights
   html = html.replace(/==([^=]+)==/g, '<mark class="bg-amber-100 text-amber-900 dark:bg-purple-500/25 dark:text-purple-200 px-1 py-0.5 rounded font-medium">$1</mark>');
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong class="font-bold text-slate-900 dark:text-white">$1</strong>');
   html = html.replace(/\*([^*]+)\*/g, '<em class="italic text-slate-800 dark:text-zinc-200">$1</em>');
   html = html.replace(/~~([^~]+)~~/g, '<del class="line-through text-slate-400 dark:text-zinc-500">$1</del>');
-  html = html.replace(/`([^`]+)`/g, '<code class="font-mono text-[0.875em] bg-purple-50 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300 px-1.5 py-0.5 rounded-md border border-purple-200/60 dark:border-transparent">$1</code>');
 
-  // 12. Links & Images
-  html = html.replace(/!\[(.*?)\]\((.*?)\)/g, '<img src="$2" alt="$1" class="my-4 rounded-xl max-w-full h-auto border border-slate-200 dark:border-white/10 shadow-lg" />');
-  html = html.replace(/\[(.*?)\]\((.*?)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-indigo-600 dark:text-cyan-400 hover:text-indigo-500 dark:hover:text-cyan-300 underline underline-offset-4 transition-colors font-medium">$1</a>');
+  // 13. Links & Images (with strict URL protocol sanitization + Lightbox zoom class on images)
+  html = html.replace(/!\[(.*?)\]\((.*?)\)/g, (_, alt, url) => {
+    const safeSrc = sanitizeUrl(url);
+    const safeAlt = alt.replace(/"/g, '&quot;');
+    return `<img src="${safeSrc}" alt="${safeAlt}" loading="lazy" decoding="async" class="cosmo-zoomable-img cursor-zoom-in my-4 rounded-xl max-w-full h-auto border border-slate-200 dark:border-white/10 shadow-lg hover:opacity-95 transition-opacity" />`;
+  });
+  html = html.replace(/\[(.*?)\]\((.*?)\)/g, (_, label, url) => {
+    const safeHref = sanitizeUrl(url);
+    return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 dark:text-cyan-400 hover:text-indigo-500 dark:hover:text-cyan-300 underline underline-offset-4 transition-colors font-medium">${label}</a>`;
+  });
 
-  // 13. Paragraphs (lines separated by double newlines)
+  // 14. Paragraphs (lines separated by double newlines)
   const blocks = html.split(/\n\n+/);
   html = blocks.map((block) => {
     const trimmed = block.trim();
     if (!trimmed) return '';
-    if (trimmed.startsWith('<h') || trimmed.startsWith('<div') || trimmed.startsWith('<pre') || 
-        trimmed.startsWith('<hr') || trimmed.startsWith('<blockquote') || trimmed.startsWith('<li') ||
-        trimmed.startsWith('<ul') || trimmed.startsWith('<ol') || trimmed.startsWith('<table')) {
+    if (
+      trimmed.startsWith('<h') || trimmed.startsWith('<div') || trimmed.startsWith('<pre') ||
+      trimmed.startsWith('<hr') || trimmed.startsWith('<blockquote') || trimmed.startsWith('<li') ||
+      trimmed.startsWith('<ul') || trimmed.startsWith('<ol') || trimmed.startsWith('<table') ||
+      /^%%COSMOBLOCK\d+%%$/.test(trimmed)
+    ) {
       return trimmed;
     }
     return `<p class="my-3 leading-relaxed text-slate-800 dark:text-zinc-200">${trimmed.replace(/\n/g, '<br/>')}</p>`;
   }).join('\n');
+
+  // 15. Restore stashed blocks & inline elements
+  if (placeholders.length > 0) {
+    html = html.replace(/%%COSMO(?:BLOCK|INLINE)(\d+)%%/g, (_, idxStr) => placeholders[Number(idxStr)] ?? '');
+  }
 
   return html;
 }
 
 export function extractHeadings(content: string): { id: string; text: string; level: number }[] {
   const headings: { id: string; text: string; level: number }[] = [];
-  const lines = content.split('\n');
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  let inCodeBlock = false;
 
   for (const line of lines) {
+    if (line.trim().startsWith('```')) {
+      inCodeBlock = !inCodeBlock;
+      continue;
+    }
+    if (inCodeBlock) continue;
+
     const match = line.match(/^(#{1,4})\s+(.+)$/);
     if (match) {
       const level = match[1].length;
-      const text = match[2].trim();
-      const id = text.toLowerCase().replace(/[^\w\u4e00-\u9fa5]+/g, '-');
+      const rawText = match[2].trim();
+      const text = rawText.replace(/[*_~`]/g, '');
+      const id = headingToId(rawText);
       headings.push({ id, text, level });
     }
   }

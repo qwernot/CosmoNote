@@ -1,13 +1,14 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue } from 'react';
 import { NoteDetail, NoteMeta } from '../../lib/types';
-import { api } from '../../lib/api';
+import { api, noteCache, tokenStorage } from '../../lib/api';
 import { renderMarkdown } from '../../lib/markdown';
 import { TableOfContents } from './TableOfContents';
+import { ImageLightbox } from '../ui/ImageLightbox';
 import { 
-  Pin, Share2, ListFilter, Columns, Eye, Edit3, 
+  Share2, ListFilter, Columns, Eye, Edit3, 
   Bold, Italic, Strikethrough, Code, Quote, List, 
-  CheckSquare, Table, Heading1, Heading2, Sparkles, 
-  Sigma, Info, Download, Check, Shield, Globe, Menu
+  CheckSquare, Table, Heading1, Heading2, 
+  Sigma, Info, Download, Shield, Globe, Menu, ImagePlus, Loader2
 } from 'lucide-react';
 
 interface CosmoEditorProps {
@@ -32,9 +33,21 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
   const [showIconPicker, setShowIconPicker] = useState(false);
   const [saveStatus, setSaveStatus] = useState<'synced' | 'saving' | 'dirty'>('synced');
   const [loading, setLoading] = useState(true);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [lightboxImg, setLightboxImg] = useState<{ src: string; alt?: string } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dirtyRef = useRef(false);
+  const pendingSaveRef = useRef<{ noteId: string; title: string; content: string; icon: string } | null>(null);
+
+  // Defer heavy Markdown + highlight.js rendering so typing in textarea stays 60fps instant
+  const deferredContent = useDeferredValue(content);
+  const renderedHtml = useMemo(
+    () => ({ __html: renderMarkdown(deferredContent) }),
+    [deferredContent]
+  );
 
   const emojiList = ['📄', '🪐', '⚡', '💡', '🌌', '🚀', '🎯', '🔮', '✨', '🧠', '📘', '🎨', '💼', '🔬', '🌲', '📁'];
 
@@ -45,14 +58,33 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
     }
   }, []);
 
-  // Load Note
+  // Load Note (Stale-While-Revalidate via noteCache for instant 0ms switching)
   useEffect(() => {
     let isCurrent = true;
-    const fetchNote = async () => {
+    dirtyRef.current = false;
+    setShowIconPicker(false);
+    if (saveTimeoutRef.current) {
+      clearTimeout(saveTimeoutRef.current);
+      saveTimeoutRef.current = null;
+    }
+
+    const cached = noteCache.get(noteId);
+    if (cached) {
+      setNote(cached);
+      setTitle(cached.title);
+      setContent(cached.content);
+      setIcon(cached.icon || '📄');
+      setSaveStatus('synced');
+      setLoading(false);
+    } else {
       setLoading(true);
+    }
+
+    const fetchNote = async () => {
       try {
         const data = await api.notes.get(noteId);
-        if (isCurrent) {
+        noteCache.set(noteId, data);
+        if (isCurrent && !dirtyRef.current) {
           setNote(data);
           setTitle(data.title);
           setContent(data.content);
@@ -69,12 +101,25 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
     fetchNote();
     return () => {
       isCurrent = false;
+      // Flush any pending unsaved edit for the note being left
+      if (saveTimeoutRef.current && pendingSaveRef.current) {
+        clearTimeout(saveTimeoutRef.current);
+        saveTimeoutRef.current = null;
+        const p = pendingSaveRef.current;
+        pendingSaveRef.current = null;
+        const cachedOld = noteCache.get(p.noteId);
+        if (cachedOld) {
+          noteCache.set(p.noteId, { ...cachedOld, title: p.title, content: p.content, icon: p.icon });
+        }
+        api.notes.update(p.noteId, { title: p.title, content: p.content, icon: p.icon }).catch(() => {});
+      }
     };
   }, [noteId]);
 
   // Debounced Auto-save
   const persistChanges = useCallback(
     async (newTitle: string, newContent: string, newIcon: string) => {
+      pendingSaveRef.current = null;
       setSaveStatus('saving');
       try {
         const updated = await api.notes.update(noteId, {
@@ -83,12 +128,19 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
           icon: newIcon,
         });
 
-        setNote(updated);
+        dirtyRef.current = false;
+        setNote((prev) => {
+          const merged = prev
+            ? { ...prev, ...updated, title: updated.title ?? newTitle, content: newContent, icon: updated.icon ?? newIcon }
+            : prev;
+          if (merged) noteCache.set(noteId, merged);
+          return merged;
+        });
         setSaveStatus('synced');
         onNoteUpdated({
           id: noteId,
-          title: updated.title,
-          icon: updated.icon,
+          title: updated.title ?? newTitle,
+          icon: updated.icon ?? newIcon,
           updated_at: updated.updated_at,
         });
       } catch (err) {
@@ -99,13 +151,15 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
     [noteId, onNoteUpdated]
   );
 
-  const triggerAutoSave = (newTitle: string, newContent: string, newIcon: string) => {
+  const triggerAutoSave = useCallback((newTitle: string, newContent: string, newIcon: string) => {
+    dirtyRef.current = true;
+    pendingSaveRef.current = { noteId, title: newTitle, content: newContent, icon: newIcon };
     setSaveStatus('dirty');
     if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
     saveTimeoutRef.current = setTimeout(() => {
       persistChanges(newTitle, newContent, newIcon);
     }, 800);
-  };
+  }, [noteId, persistChanges]);
 
   const handleTitleChange = (val: string) => {
     setTitle(val);
@@ -123,10 +177,10 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
     triggerAutoSave(title, content, selectedIcon);
   };
 
-  // Keyboard shortcut: Cmd+S / Ctrl+S
+  // Keyboard shortcut: Cmd+S / Ctrl+S + beforeunload keepalive flush
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
         persistChanges(title, content, icon);
@@ -135,6 +189,75 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [title, content, icon, persistChanges]);
+
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (dirtyRef.current && pendingSaveRef.current) {
+        const p = pendingSaveRef.current;
+        const token = tokenStorage.get();
+        try {
+          fetch(`/api/notes/${p.noteId}`, {
+            method: 'PUT',
+            keepalive: true,
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ title: p.title, content: p.content, icon: p.icon }),
+          });
+        } catch {
+          // ignore
+        }
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
+
+  // Tab / Shift+Tab indentation in Markdown textarea
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== 'Tab') return;
+    e.preventDefault();
+    const textarea = e.currentTarget;
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const val = textarea.value;
+
+    if (e.shiftKey) {
+      // Unindent current line by up to 2 spaces
+      const lineStart = val.lastIndexOf('\n', start - 1) + 1;
+      const linePrefix = val.substring(lineStart, lineStart + 2);
+      const removeCount = linePrefix === '  ' ? 2 : linePrefix.startsWith(' ') || linePrefix.startsWith('\t') ? 1 : 0;
+      if (removeCount > 0) {
+        const nextVal = val.substring(0, lineStart) + val.substring(lineStart + removeCount);
+        setContent(nextVal);
+        triggerAutoSave(title, nextVal, icon);
+        requestAnimationFrame(() => {
+          textarea.selectionStart = Math.max(lineStart, start - removeCount);
+          textarea.selectionEnd = Math.max(lineStart, end - removeCount);
+        });
+      }
+    } else {
+      const nextVal = val.substring(0, start) + '  ' + val.substring(end);
+      setContent(nextVal);
+      triggerAutoSave(title, nextVal, icon);
+      requestAnimationFrame(() => {
+        textarea.selectionStart = textarea.selectionEnd = start + 2;
+      });
+    }
+  };
+
+  const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.tagName === 'IMG') {
+      const img = target as HTMLImageElement;
+      if (img.src) {
+        setLightboxImg({ src: img.src, alt: img.alt });
+      }
+    }
+  };
 
   // Quick insertion helpers for Markdown
   const insertText = (before: string, after: string = '') => {
@@ -155,6 +278,80 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
       textarea.focus();
       textarea.setSelectionRange(start + before.length, start + before.length + (selected ? selected.length : 2));
     }, 10);
+  };
+
+  // Image upload helper (used by toolbar button, Ctrl+V paste, and drag-and-drop)
+  const uploadAndInsertImages = async (files: File[]) => {
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) return;
+
+    const textarea = textareaRef.current;
+    const start = textarea ? textarea.selectionStart : content.length;
+    const end = textarea ? textarea.selectionEnd : content.length;
+
+    setUploadingImage(true);
+    let currentText = content;
+    let insertPos = start;
+
+    try {
+      for (const file of imageFiles) {
+        const altName = (file.name || 'image').replace(/\.[^/.]+$/, '');
+        const placeholder = `![上传中 ${altName}...]()`;
+        const before = currentText.substring(0, insertPos);
+        const after = currentText.substring(insertPos === start ? end : insertPos);
+        const needPrefix = before && !before.endsWith('\n') ? '\n' : '';
+        const inserted = `${needPrefix}${placeholder}\n`;
+        currentText = before + inserted + after;
+        setContent(currentText);
+
+        try {
+          const res = await api.images.upload(file);
+          const finalTag = `![${altName}](${res.url})`;
+          currentText = currentText.replace(placeholder, finalTag);
+          insertPos = before.length + needPrefix.length + finalTag.length + 1;
+          setContent(currentText);
+          triggerAutoSave(title, currentText, icon);
+        } catch (err: any) {
+          currentText = currentText.replace(inserted, '');
+          setContent(currentText);
+          alert(`图片上传失败：${err?.message || '请检查图片大小或网络'}`);
+        }
+      }
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  // Support Ctrl+V / Cmd+V pasting images directly without interfering with normal text Ctrl+V
+  const handleTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    const imageFiles: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      uploadAndInsertImages(imageFiles);
+    }
+  };
+
+  // Support dragging & dropping images directly onto editor
+  const handleTextareaDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    const imageFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      uploadAndInsertImages(imageFiles);
+    }
   };
 
   const exportMarkdownFile = () => {
@@ -189,7 +386,7 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
   return (
     <div className="flex-1 flex flex-col h-screen overflow-hidden bg-white dark:bg-[#07080d] transition-colors relative">
       {/* Top Header Toolbar */}
-      <header className="h-14 border-b border-slate-200 dark:border-white/10 px-4 sm:px-5 flex items-center justify-between bg-white/85 dark:bg-[#0a0c14]/60 backdrop-blur-xl shrink-0 z-10 transition-colors">
+      <header className="h-14 border-b border-slate-200 dark:border-white/10 px-4 sm:px-5 flex items-center justify-between bg-white/95 dark:bg-[#0a0c14]/95 shrink-0 z-10 transition-colors">
         <div className="flex items-center gap-2.5 min-w-0">
           {/* Mobile Menu Button */}
           {onToggleMobileSidebar && (
@@ -241,19 +438,22 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
 
           {/* Sync Status Badge */}
           <div className="flex items-center gap-1.5 text-xs">
-            {saveStatus === 'synced' && (
+            {uploadingImage ? (
+              <span className="flex items-center gap-1 text-cyan-600 dark:text-cyan-400 font-mono text-[11px]">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>上传图片中...</span>
+              </span>
+            ) : saveStatus === 'synced' ? (
               <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-mono text-[11px]">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
                 <span className="hidden sm:inline">已同步</span>
               </span>
-            )}
-            {saveStatus === 'saving' && (
+            ) : saveStatus === 'saving' ? (
               <span className="flex items-center gap-1 text-purple-600 dark:text-purple-400 font-mono text-[11px]">
                 <span className="w-1.5 h-1.5 rounded-full bg-purple-500 dark:bg-purple-400 animate-ping" />
                 <span className="hidden sm:inline">保存中...</span>
               </span>
-            )}
-            {saveStatus === 'dirty' && (
+            ) : (
               <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-mono text-[11px]">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400" />
                 <span className="hidden sm:inline">有未保存变更</span>
@@ -436,6 +636,28 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
           >
             <Table className="w-3.5 h-3.5" />
           </button>
+          <div className="w-px h-3.5 bg-slate-200 dark:bg-white/10 mx-1" />
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploadingImage}
+            className="p-1 rounded hover:text-cyan-600 dark:hover:text-cyan-400 hover:bg-slate-200/60 dark:hover:bg-white/10 cursor-pointer disabled:opacity-50"
+            title="上传图片（也支持直接 Ctrl+V 粘贴或拖拽图片）"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                uploadAndInsertImages(Array.from(e.target.files));
+                e.target.value = '';
+              }
+            }}
+          />
         </div>
       )}
 
@@ -463,7 +685,10 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
                   ref={textareaRef}
                   value={content}
                   onChange={(e) => handleContentChange(e.target.value)}
-                  placeholder="在此自由书写，支持全量 Markdown 标记、代码高亮、公式与 Callout 提示..."
+                  onKeyDown={handleTextareaKeyDown}
+                  onPaste={handleTextareaPaste}
+                  onDrop={handleTextareaDrop}
+                  placeholder="在此自由书写，支持 Markdown、Tab 缩进、代码高亮、公式、直接 Ctrl+V 粘贴或拖拽上传图片..."
                   className="w-full h-full bg-transparent resize-none focus:outline-none text-sm font-mono leading-relaxed text-slate-800 dark:text-zinc-300 placeholder-slate-400 dark:placeholder-zinc-600 selection:bg-purple-500/30"
                 />
               </div>
@@ -476,8 +701,9 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
             {(mode === 'preview' || mode === 'split') && (
               <div className={`h-full overflow-y-auto pr-2 ${mode === 'split' ? 'w-1/2' : 'w-full max-w-4xl mx-auto'}`}>
                 <div
-                  className="cosmo-prose text-sm leading-relaxed text-slate-800 dark:text-zinc-200"
-                  dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
+                  className="cosmo-prose text-sm leading-relaxed text-slate-800 dark:text-zinc-200 select-text"
+                  onClick={handlePreviewClick}
+                  dangerouslySetInnerHTML={renderedHtml}
                 />
               </div>
             )}
@@ -487,11 +713,20 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
         {/* Floating Table of Contents */}
         {showToc && (
           <TableOfContents
-            content={content}
+            content={deferredContent}
             onClose={() => setShowToc(false)}
           />
         )}
       </div>
+
+      {/* Image Lightbox */}
+      {lightboxImg && (
+        <ImageLightbox
+          src={lightboxImg.src}
+          alt={lightboxImg.alt}
+          onClose={() => setLightboxImg(null)}
+        />
+      )}
     </div>
   );
 };

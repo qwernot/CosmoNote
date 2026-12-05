@@ -1,32 +1,37 @@
 import { Hono } from 'hono';
-import { DatabaseAdapter } from '../db/adapter';
+import { AppEnv } from '../types';
 import { hashPassword, verifyPassword, signSessionToken, generateRandomHex } from '../utils/crypto';
 
-export const authRouter = new Hono();
+export const authRouter = new Hono<AppEnv>();
 
-// Check system auth status
+// Check system auth status (single query instead of 3 serial queries)
 authRouter.get('/status', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
-  const hashRow = await db.get('SELECT value FROM settings WHERE key = ?', ['master_password_hash']);
-  const envPass = c.env?.MASTER_PASSWORD || process.env.MASTER_PASSWORD;
-  const lockRow = await db.get('SELECT value FROM settings WHERE key = ?', ['auto_lock_minutes']);
-  const titleRow = await db.get('SELECT value FROM settings WHERE key = ?', ['app_title']);
+  const db = c.get('db');
+  const rows = await db.query<{ key: string; value: string }>(
+    `SELECT key, value FROM settings WHERE key IN ('master_password_hash', 'auto_lock_minutes', 'app_title')`
+  );
+  const map: Record<string, string> = {};
+  for (const row of rows) {
+    map[row.key] = row.value;
+  }
 
-  const initialized = !!hashRow || !!envPass;
-  const autoLockMinutes = lockRow ? parseInt(lockRow.value, 10) : 60;
-  const appTitle = titleRow ? titleRow.value : 'Cosmo Note';
+  const envPass = c.env?.MASTER_PASSWORD || process.env.MASTER_PASSWORD;
+  const hashVal = map['master_password_hash'];
+  const initialized = !!hashVal || !!envPass;
+  const autoLockMinutes = map['auto_lock_minutes'] ? parseInt(map['auto_lock_minutes'], 10) : 60;
+  const appTitle = map['app_title'] || 'Cosmo Note';
 
   return c.json({
     initialized,
     autoLockMinutes,
     appTitle,
-    needsEnvSetup: !!envPass && !hashRow,
+    needsEnvSetup: !!envPass && !hashVal,
   });
 });
 
 // Setup master access password for the first time
 authRouter.post('/setup', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const jwtSecret = c.get('jwtSecret') as string;
   const { password, appTitle } = await c.req.json();
 
@@ -92,7 +97,7 @@ authRouter.post('/setup', async (c) => {
 
 // Unlock workspace with master password
 authRouter.post('/unlock', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const jwtSecret = c.get('jwtSecret') as string;
   const { password } = await c.req.json();
 
@@ -135,7 +140,7 @@ authRouter.post('/unlock', async (c) => {
 
 // Change master password
 authRouter.post('/change-password', async (c) => {
-  const db = c.get('db') as DatabaseAdapter;
+  const db = c.get('db');
   const { currentPassword, newPassword } = await c.req.json();
 
   if (!newPassword || newPassword.length < 4) {
