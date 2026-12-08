@@ -147,7 +147,7 @@ export const NoteTreeItem: React.FC<NoteTreeItemProps> = React.memo(({
                   <div className="my-1 border-t border-slate-100 dark:border-white/5" />
                   <button
                     onClick={() => {
-                      if (confirm(`确定删除笔记「${note.title}」及其全部子笔记吗？`)) {
+                      if (confirm(`确定删除笔记「${note.title || '无标题笔记'}」及其全部子笔记吗？`)) {
                         onDelete(note.id);
                       }
                       setShowMenu(false);

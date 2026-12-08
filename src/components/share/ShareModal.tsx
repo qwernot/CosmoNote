@@ -127,7 +127,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   </span>
                 </h3>
                 <p className="text-xs text-zinc-400">
-                  为「{note.icon || '📄'} {note.title}」生成外部安全访问链接
+                  为「{note.icon || '📄'} {note.title || '无标题笔记'}」生成外部安全访问链接
                 </p>
               </div>
             </div>

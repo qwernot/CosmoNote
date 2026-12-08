@@ -155,7 +155,7 @@ export const PublicReader: React.FC<PublicReaderProps> = ({ slug }) => {
             <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/5 inline-flex mb-4">
               <span className="text-4xl">{meta.icon || '📄'}</span>
             </div>
-            <h1 className="text-xl font-bold text-white mb-1.5">{meta.title}</h1>
+            <h1 className="text-xl font-bold text-white mb-1.5">{meta.title || '无标题笔记'}</h1>
             <p className="text-xs text-purple-400 font-medium flex items-center justify-center gap-1.5 mb-6">
               <Lock className="w-3.5 h-3.5" />
               <span>此笔记受作者专属密码保护</span>
@@ -271,7 +271,7 @@ export const PublicReader: React.FC<PublicReaderProps> = ({ slug }) => {
             <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 mb-3 sm:mb-4">
               <span className="text-3xl sm:text-4xl shrink-0 mt-0.5 sm:mt-0">{content?.icon || '📄'}</span>
               <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight">
-                {content?.title}
+                {content?.title || '无标题笔记'}
               </h1>
             </div>
 

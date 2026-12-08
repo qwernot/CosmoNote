@@ -114,7 +114,7 @@ notesRouter.post('/', async (c) => {
   const now = Date.now();
   const id = generateRandomHex(8);
 
-  const title = body.title?.trim() || '无标题笔记';
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
   const content = body.content || '';
   const icon = body.icon || (body.is_folder ? '📁' : '📄');
   const parentId = body.parent_id || null;
@@ -149,7 +149,7 @@ notesRouter.put('/:id', async (c) => {
   const responsePatch: Record<string, any> = { id, updated_at: now };
 
   if (body.title !== undefined) {
-    const cleanTitle = body.title.trim() || '无标题笔记';
+    const cleanTitle = typeof body.title === 'string' ? body.title.trim() : '';
     updates.push('title = ?');
     params.push(cleanTitle);
     responsePatch.title = cleanTitle;

@@ -225,10 +225,10 @@ export function App() {
     try {
       const newNote = await api.notes.create({
         parent_id: parentId,
-        title: isFolder ? '新建星系分类' : '新建灵感笔记',
+        title: isFolder ? '新建文件夹' : '',
         icon: isFolder ? '📁' : '📄',
         is_folder: isFolder ? 1 : 0,
-        content: isFolder ? '' : '# 新建灵感笔记\n\n在此开始构建你的思考星脉...',
+        content: '',
       });
 
       noteCache.set(newNote.id, newNote);

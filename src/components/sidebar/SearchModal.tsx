@@ -147,7 +147,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({ isOpen, onClose, onSel
                     <span className="text-xl shrink-0 mt-0.5">{result.icon || '📄'}</span>
                     <div className="flex-1 min-w-0">
                       <div className="font-medium text-sm text-slate-900 dark:text-zinc-100 flex items-center gap-2">
-                        <span>{result.title}</span>
+                        <span>{result.title || '无标题笔记'}</span>
                       </div>
                       <p className="text-xs text-slate-500 dark:text-zinc-400 mt-1 line-clamp-2 leading-relaxed">
                         {result.snippet}

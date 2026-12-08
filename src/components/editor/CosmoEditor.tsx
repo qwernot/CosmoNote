@@ -36,6 +36,7 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
   const [uploadingImage, setUploadingImage] = useState(false);
   const [lightboxImg, setLightboxImg] = useState<{ src: string; alt?: string } | null>(null);
 
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -76,6 +77,9 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
       setIcon(cached.icon || '📄');
       setSaveStatus('synced');
       setLoading(false);
+      if (!cached.title && !cached.content) {
+        requestAnimationFrame(() => titleInputRef.current?.focus());
+      }
     } else {
       setLoading(true);
     }
@@ -668,10 +672,17 @@ export const CosmoEditor: React.FC<CosmoEditorProps> = ({
           {/* Note Title Input */}
           <div className="px-4 sm:px-8 pt-4 sm:pt-6 pb-2 shrink-0">
             <input
+              ref={titleInputRef}
               type="text"
               value={title}
               onChange={(e) => handleTitleChange(e.target.value)}
-              placeholder="无标题笔记..."
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  textareaRef.current?.focus();
+                }
+              }}
+              placeholder="输入笔记标题..."
               className="w-full text-2xl sm:text-3xl font-extrabold tracking-tight bg-transparent text-slate-900 dark:text-white placeholder-slate-300 dark:placeholder-zinc-600 focus:outline-none"
             />
           </div>
