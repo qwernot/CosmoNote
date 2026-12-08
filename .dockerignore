@@ -1,0 +1,15 @@
+.git
+.gitignore
+.wrangler
+node_modules
+dist
+data
+keys
+miniprogram-native
+preview.png
+*.md
+!README.md
+.env
+.env.*
+88824ad41f9d523fc8a11456c45da931
+f9417ee4f58b4b81e4f6978ecb45114a

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { NoteDetail, NoteMeta } from '../../lib/types';
 import { api } from '../../lib/api';
+import { copyToClipboard } from '../../lib/clipboard';
 import { 
   Share2, Lock, Unlock, Copy, Check, ExternalLink, ShieldCheck, 
   Eye, EyeOff, Globe, Sparkles, X, ShieldAlert
@@ -101,7 +102,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   };
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(shareUrl);
+    copyToClipboard(shareUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

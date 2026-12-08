@@ -44,9 +44,30 @@ export const publicImagesRouter = new Hono<AppEnv>();
 
 publicImagesRouter.get('/:id', async (c) => {
   const db = c.get('db');
+  const imageStorage = c.get('imageStorage');
   const id = c.req.param('id').replace(/\.[a-zA-Z0-9]+$/, '');
 
+  if (!/^[a-f0-9]+$/i.test(id)) {
+    return c.text('Invalid image id', 400);
+  }
+
   try {
+    // 1. Check local filesystem storage first (Docker / Node intranet mode)
+    if (imageStorage) {
+      const localImg = await imageStorage.read(id);
+      if (localImg) {
+        return new Response(localImg.bytes as unknown as BodyInit, {
+          status: 200,
+          headers: {
+            'Content-Type': localImg.mimeType,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        });
+      }
+    }
+
+    // 2. Fall back to database storage (Cloudflare D1 or legacy SQLite rows)
     await ensureImagesTable(db);
     const row = await db.get<{ mime_type: string; data: string }>(
       'SELECT mime_type, data FROM images WHERE id = ?',
@@ -77,7 +98,7 @@ export const protectedImagesRouter = new Hono<AppEnv>();
 
 protectedImagesRouter.post('/', async (c) => {
   const db = c.get('db');
-  await ensureImagesTable(db);
+  const imageStorage = c.get('imageStorage');
 
   const body = await c.req.json<{ data?: string; mimeType?: string }>();
   const rawData = body.data || '';
@@ -98,18 +119,36 @@ protectedImagesRouter.post('/', async (c) => {
     );
   }
 
-  // Rough decoded byte size check (~1.2MB limit to stay safely within Cloudflare D1 row limits)
   const approxSize = Math.floor((base64.length * 3) / 4);
-  if (approxSize > 1.2 * 1024 * 1024) {
+  const maxBytes = imageStorage?.maxSizeBytes ?? Math.floor(1.2 * 1024 * 1024);
+  if (approxSize > maxBytes) {
+    const maxMb = (maxBytes / (1024 * 1024)).toFixed(1);
     return c.json(
-      { error: 'IMAGE_TOO_LARGE', message: '图片体积过大，请控制在 1.2MB 以内' },
+      { error: 'IMAGE_TOO_LARGE', message: `图片体积过大，请控制在 ${maxMb}MB 以内` },
       413
     );
   }
 
   const id = generateRandomHex(10);
-  const now = Date.now();
 
+  // Store as local file on disk when running on Node / Docker
+  if (imageStorage) {
+    const bytes = base64ToBytes(base64);
+    await imageStorage.save(id, mimeType, bytes);
+    return c.json(
+      {
+        id,
+        url: `/api/images/${id}`,
+        mimeType,
+        size: bytes.byteLength,
+      },
+      201
+    );
+  }
+
+  // Otherwise store in D1 database
+  await ensureImagesTable(db);
+  const now = Date.now();
   await db.execute(
     'INSERT INTO images (id, mime_type, data, size, created_at) VALUES (?, ?, ?, ?, ?)',
     [id, mimeType, base64, approxSize, now]

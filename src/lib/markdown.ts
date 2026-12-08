@@ -25,6 +25,7 @@ import diff from 'highlight.js/lib/languages/diff';
 import http from 'highlight.js/lib/languages/http';
 import plaintext from 'highlight.js/lib/languages/plaintext';
 import katex from 'katex';
+import { copyToClipboard } from './clipboard';
 
 hljs.registerLanguage('bash', bash);
 hljs.registerLanguage('sh', bash);
@@ -346,7 +347,8 @@ if (typeof window !== 'undefined') {
       const encodedCode = target.getAttribute('data-code');
       if (encodedCode) {
         const code = decodeURIComponent(encodedCode);
-        navigator.clipboard.writeText(code).then(() => {
+        copyToClipboard(code).then((ok) => {
+          if (!ok) return;
           const original = target.innerHTML;
           target.innerHTML = '<span>已复制!</span>';
           target.classList.add('text-emerald-400');

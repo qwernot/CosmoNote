@@ -7,10 +7,17 @@ export interface AppBindings {
   ASSETS?: { fetch: typeof fetch };
 }
 
+export interface ImageStorageAdapter {
+  save(id: string, mimeType: string, bytes: Uint8Array): Promise<void>;
+  read(id: string): Promise<{ mimeType: string; bytes: Uint8Array } | null>;
+  maxSizeBytes?: number;
+}
+
 export interface AppVariables {
   db: DatabaseAdapter;
   jwtSecret: string;
   session?: Record<string, any>;
+  imageStorage?: ImageStorageAdapter;
 }
 
 export interface AppEnv {

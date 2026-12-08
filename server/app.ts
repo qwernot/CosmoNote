@@ -1,7 +1,7 @@
 import { Hono, Context } from 'hono';
 import { cors } from 'hono/cors';
 import { DatabaseAdapter } from './db/adapter';
-import { AppEnv } from './types';
+import { AppEnv, ImageStorageAdapter } from './types';
 import { authRouter } from './routes/auth';
 import { notesRouter } from './routes/notes';
 import { shareRouter, noteShareManagerRouter } from './routes/share';
@@ -12,15 +12,19 @@ import { authGuard } from './middleware/guard';
 export interface CosmoAppOptions {
   getDb: (c: Context<AppEnv>) => DatabaseAdapter;
   getJwtSecret: (c: Context<AppEnv>) => string;
+  imageStorage?: ImageStorageAdapter;
 }
 
 export function createCosmoApp(options: CosmoAppOptions) {
   const app = new Hono<AppEnv>();
 
-  // Inject db and secret at the very beginning of request pipeline
+  // Inject db, secret and optional local image storage at the very beginning of request pipeline
   app.use('*', async (c, next) => {
     c.set('db', options.getDb(c));
     c.set('jwtSecret', options.getJwtSecret(c));
+    if (options.imageStorage) {
+      c.set('imageStorage', options.imageStorage);
+    }
     await next();
   });
 

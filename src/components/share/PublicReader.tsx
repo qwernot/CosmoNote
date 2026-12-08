@@ -4,6 +4,7 @@ import { SharedNoteContent, SharedNoteMeta } from '../../lib/types';
 import { renderMarkdown, extractHeadings } from '../../lib/markdown';
 import { CosmoLogo } from '../brand/CosmoLogo';
 import { ImageLightbox } from '../ui/ImageLightbox';
+import { copyToClipboard } from '../../lib/clipboard';
 import { 
   Lock, ArrowRight, Eye, Calendar, Clock, Copy, Check, 
   Printer, Sun, Moon, ListFilter, AlertCircle, Share2, X
@@ -99,7 +100,7 @@ export const PublicReader: React.FC<PublicReaderProps> = ({ slug }) => {
 
   const copyMarkdown = () => {
     if (!content?.content) return;
-    navigator.clipboard.writeText(content.content);
+    copyToClipboard(content.content);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };

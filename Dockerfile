@@ -8,11 +8,12 @@ RUN apk add --no-cache python3 make g++
 
 COPY package.json pnpm-lock.yaml* .npmrc* ./
 RUN pnpm install
-RUN pnpm rebuild better-sqlite3
+RUN cd "$(node -p "require('path').dirname(require.resolve('better-sqlite3/package.json'))")" && npm run build-release
 
 COPY . .
 RUN pnpm build
 RUN pnpm prune --prod
+RUN node -e "const D = require('better-sqlite3'); const db = new D(':memory:'); db.close(); console.log('✅ better-sqlite3 native binding verified');"
 
 # Runner stage
 FROM node:20-alpine AS runner
